@@ -1,11 +1,16 @@
-# Word Collector
+# Word Collector — Word Island 官方采集应用
 
-**选中英文单词 → 按全局快捷键 → 单词自动追加到 Obsidian 指定 Markdown 文件。**
+**选中英文单词 → 按全局快捷键 → 单词同步到 Word Island 采集箱。**
 
-不打开浏览器、不打开 Obsidian、不弹输入框、不需要手动复制粘贴、不需要联网。
+> 本分支（`word-island`）是 Word Island 定制版，长期独立维护，**不合回 main**。
+> main 分支保持 Obsidian 原版不变。本分支已砍掉全部 Obsidian 功能
+> （不选 vault、不写 md、不做 md 去重；`src-tauri/src/markdown.rs` 文件
+> 仍留在仓库里但已断开引用、不再编译）。
+
+不打开浏览器、不弹输入框、不需要手动复制粘贴。
 核心业务全部由 Rust 后端 + 操作系统 API 完成（Tauri 2 架构），HTML/JS 界面仅承载设置项。
 
-支持 **Windows** 与 **macOS** 双平台，已在两个平台完成实机验证。
+支持 **Windows** 与 **macOS** 双平台（PC 优先；移动端见 Word Island Issue #116）。
 
 ---
 
@@ -18,14 +23,18 @@
     ↓
 向当前前台应用合成一次复制键（Windows: Ctrl+C / macOS: ⌘C）
     ↓
-轮询读取新剪贴板内容 → 校验（仅英文单词/短语）
+轮询读取新剪贴板内容 → 校验（只采单字：字母、连字符、撇号）
     ↓
-追加写入 Obsidian Vault 的目标 Markdown（每词一行，可选去重）
+恢复原剪贴板 → 按模式路由：
+    ├─ 同步到采集箱：记待同步 + 进离线队列 → POST /api/inbox/words
+    │   （离线时先存队列，联网后按序补发，服务端确认后才清除）
+    └─ 仅保存在本机：记入本机列表（words.json），一行一个词，自己复制
     ↓
-恢复原剪贴板 → 系统通知
+系统通知
 ```
 
-全程约 1 秒，剪贴板恢复原样，不打断你的工作流。
+全程约 1 秒，剪贴板恢复原样，不打断你的工作流。采集时不去重：
+同一词采两次，采集箱出现两行（去重只在 Word Island 导入词库时做）。
 
 ## 功能
 
@@ -34,7 +43,11 @@
 | 全局快捷键（默认 `Ctrl+Alt+W` / `⌃⌥W`，可录制更换） | `tauri-plugin-global-shortcut`：macOS Carbon `RegisterEventHotKey`，Windows `RegisterHotKey`，后台/未聚焦均生效 |
 | 获取选中文本 | OS 原生键盘模拟（Windows `SendInput`，macOS `CGEventPost`），注入前自动等待修饰键松开，避免快捷键组合键干扰 |
 | 快捷键冲突检测 | 内置系统级/高频编辑键清单，录制新快捷键时实时提示 blocked / warn |
-| Obsidian 写入 | 纯 Rust 文件系统追加（`OpenOptions::append`）：每词一行、不覆盖已有内容、自动补齐末尾换行、可选重复检测（整行精确匹配） |
+| 登录/绑定 | 应用内输入 Word Island 账号密码登录，登录成功自动绑定；密码只用于本次登录交换，不存储；令牌只存系统钥匙串（macOS Keychain / Windows Credential Manager），绝不写配置文件与日志；每账号最多绑定 5 台设备 |
+| 同步到采集箱 | `POST /api/inbox/words`（Bearer 应用令牌，超时 10 秒，单次上限 100 词）；401 时提示重新登录（令牌被撤销/过期） |
+| 离线待发队列 | 本地 `outbox.json` 按序排队；断网采集不丢词，联网后自动补发（启动、登录、切模式、点“立即同步”时触发）；服务端确认（2xx + accepted 清单）后才清除；待同步数界面可见 |
+| 本机单词列表 | 本地 `words.json`，一行一个纯单词，可复制；同步模式下每行带小标签：已同步 / 待同步 / 仅本地 |
+| 采集模式（二选一，按设备） | 同步到采集箱 / 仅保存在本机；登录后选一次，设置里可切换；未登录或离线时自动落到本机模式 |
 | 后台常驻 | 原生系统托盘/菜单栏（打开设置 / 暂停采集 / 恢复采集 / 退出）；关闭设置窗口 = 隐藏窗口，进程与快捷键继续运行 |
 | 系统通知 | `tauri-plugin-notification`（可关闭） |
 | 开机启动 | Windows：`HKCU\...\CurrentVersion\Run` 注册表项；macOS：`~/Library/LaunchAgents/com.wordcollector.desktop.plist` + `launchctl` |
@@ -51,10 +64,11 @@
 | 安装产物 | NSIS 安装包 `.exe` / MSI 安装包 / 独立单文件 exe | `.app`（建议拖入 /Applications）/ `.dmg` |
 | 开机启动机制 | 注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | LaunchAgent plist + `launchctl` |
 | 配置文件位置 | `%APPDATA%\word-collector\config.json` | `~/Library/Application Support/word-collector/config.json` |
+| 令牌存储 | Windows Credential Manager | macOS Keychain |
 | 构建环境要求 | Rust (MSVC) + Visual Studio Build Tools (C++ 桌面) + Node ≥ 18；WebView2 Runtime（Win11 自带） | Rust + Xcode Command Line Tools + Node ≥ 18 |
 | 托盘 | 系统托盘图标 | 菜单栏图标（template 样式，随系统深浅色适配） |
 
-其余功能（去重、通知、暂停采集、录制快捷键、目标文件设置）两个平台完全一致。
+其余功能（通知、暂停采集、录制快捷键、模式切换）两个平台完全一致。
 
 ---
 
@@ -85,21 +99,17 @@ npm run tauri build
 
 ## 首次使用
 
-### Windows
-
 1. 运行程序（安装版或单文件均可），设置窗口弹出，托盘出现图标。
-2. 在设置界面点击"选择…"指定 Obsidian Vault 目录，填写目标文件名
-   （默认 `word-collector.md`，支持子目录如 `Vocabulary/words.md`）。
-3. 无需任何系统权限授权。
-4. 之后在任意软件选中英文单词，按 `Ctrl + Alt + W` 即可采集。
+2. 在登录卡片输入服务器地址（默认树莓派 Tailscale 地址）、Word Island
+   用户名、密码、设备名（默认取 OS 名，可改），点“登录并绑定”。
+   登录成功即自动绑定，令牌存入系统钥匙串。
+3. 选一次采集模式：同步到采集箱 / 仅保存在本机（设置里可切换）。
+4. 之后在任意软件选中英文单词，按 `Ctrl + Alt + W`（macOS `⌃ + ⌥ + W`）即可采集。
 
-### macOS
+### macOS 补充
 
-1. 打开 App（建议拖入 `/Applications`）。
-2. 在设置界面选择 Obsidian Vault 目录、填写目标文件（默认 `word-collector.md`）。
-3. App 会提示辅助功能权限：点击"打开系统设置"，把 **Word Collector** 加入
-   隐私与安全性 > 辅助功能，然后回到 App。
-4. 之后在任意软件选中英文单词，按 `⌃ + ⌥ + W` 即可采集。
+App 会提示辅助功能权限：点击"打开系统设置"，把 **Word Collector** 加入
+隐私与安全性 > 辅助功能，然后回到 App。
 
 ### 日常使用（两平台一致）
 
@@ -107,9 +117,13 @@ npm run tauri build
   选词的那个应用（设置窗口本身不算）。
 - **后台运行**：关闭设置窗口只是隐藏，进程与快捷键继续工作；托盘/菜单栏
   右键可打开设置、暂停采集、恢复采集、退出。
-- **暂停采集**：托盘菜单勾选"暂停采集"后快捷键不写入；恢复后正常。
+- **暂停采集**：托盘菜单勾选"暂停采集"后快捷键不采集；恢复后正常。
 - **更换快捷键**：设置界面点击"点击录制"，按下新组合键即可；与系统/高频
   快捷键冲突的组合会被直接拒绝，与常见应用快捷键冲突的可确认后强制保存。
+- **退出登录**：账号区点“退出登录”，服务端令牌会被撤销，本地钥匙串里的
+  令牌一并删除（离线时服务端撤销可能未完成，令牌 90 天后过期）。
+- **查看采集箱**：去 Word Island 网页端词库页，左侧栏“词库”标题下方置顶的
+  采集箱入口，批量勾选导入词库。
 
 ## 配置文件
 
@@ -117,14 +131,21 @@ JSON 配置随改随存，字段如下（均为设置界面可改项）：
 
 ```json
 {
-  "vaultDir": "C:\\...\\你的Vault",      // Obsidian Vault 根目录
-  "targetFile": "word-collector.md",    // Vault 内相对路径，必须 .md
-  "shortcut": "ctrl+alt+w",             // 规范化后的全局快捷键
-  "dedupEnabled": true,                 // 重复单词检测（整行精确匹配）
-  "autostart": true,                    // 开机自启动
-  "notificationsEnabled": true          // 采集成功/失败的系统通知
+  "serverUrl": "http://100.104.168.34:3000",  // Word Island 服务器地址（配置项）
+  "deviceName": "macOS",                       // 设备名（默认取 OS 名）
+  "username": "perez",                         // 上次登录的用户名（仅展示用）
+  "mode": "sync",                              // 采集模式：sync 同步到采集箱 / local 仅保存在本机
+  "shortcut": "ctrl+alt+w",                    // 规范化后的全局快捷键
+  "autostart": true,                           // 开机自启动
+  "notificationsEnabled": true                 // 采集成功/失败的系统通知
 }
 ```
+
+本地数据（与 config.json 同目录）：`words.json`（本机单词列表）、
+`outbox.json`（离线待发队列）。旧 Obsidian 版 config.json 里的
+`vaultDir` / `targetFile` / `dedupEnabled` 会被忽略，不影响使用。
+
+服务器地址是配置项：以后公网迁移只改这个地址 + 用令牌鉴权，绝不用 Tailscale 身份。
 
 ---
 
@@ -132,22 +153,24 @@ JSON 配置随改随存，字段如下（均为设置界面可改项）：
 
 ```
 word-collector/
-├── ui/                        # 极简设置界面（HTML/CSS/JS，仅设置 UI）
+├── ui/                        # Word Island 风格设置界面（HTML/CSS/JS，仅设置 UI）
 ├── src-tauri/
 │   ├── Cargo.toml
-│   ├── tauri.conf.json
+│   ├── tauri.conf.json        # 窗口 880px（Word Island 预览 v2）
 │   ├── capabilities/default.json
 │   ├── icons/                 # icns / ico / png（tools/gen_icons.py 生成）
 │   └── src/
-│       ├── main.rs            # 入口：插件、全局快捷键、托盘、窗口隐藏策略
-│       ├── commands.rs        # Tauri 命令 + 采集总入口 + 通知/事件
-│       ├── collector.rs       # 采集管线：备份剪贴板→模拟复制→读取→恢复→校验
-│       ├── markdown.rs        # Markdown 追加写入（含单元测试）
-│       ├── config.rs          # 配置持久化 + 路径/快捷键规范化（含单元测试）
+│       ├── main.rs            # 入口：插件、全局快捷键、托盘、窗口隐藏策略、启动补发
+│       ├── commands.rs        # Tauri 命令 + 采集总入口 + 登录/同步/通知/事件
+│       ├── collector.rs       # 采集管线：备份剪贴板→模拟复制→读取→恢复→单字校验
+│       ├── sync.rs            # Word Island API 客户端 + 钥匙串 token + outbox 补发
+│       ├── store.rs           # 本机单词列表 + 离线待发队列（words.json / outbox.json）
+│       ├── config.rs          # 配置持久化 + 服务器地址/快捷键规范化（含单元测试）
 │       ├── shortcut_conflict.rs # 快捷键冲突检测（平台化清单）
-│       ├── state.rs           # 运行时状态（暂停/计数/最近错误）
+│       ├── state.rs           # 运行时状态（暂停/计数/最近错误/重登录标记）
 │       ├── autostart.rs       # 开机启动（注册表 / LaunchAgent）
 │       ├── tray.rs            # 系统托盘菜单
+│       ├── markdown.rs        # ⚠️ 已废弃：文件留存但不再引用、不编译（Obsidian 原版遗留）
 │       └── platform/
 │           ├── mod.rs         # 平台分发
 │           ├── macos.rs       # CGEvent / AXIsProcessTrusted / Dock 显隐（手写 FFI）
@@ -160,50 +183,46 @@ word-collector/
 
 ```bash
 cd src-tauri
-cargo test
+cargo test        # 单元 + 集成（集成测试需要 X 服务：Xvfb :99 & DISPLAY=:99 cargo test）
+cargo clippy --all-targets
 ```
 
-**22 个测试全部通过**（18 单元 + 4 集成），覆盖：
+**36 个测试全部通过**（29 单元 + 3 API 端到端 + 4 集成），覆盖：
 
-- 单元测试：Markdown 追加写入（三词各占一行、不覆盖已有内容、末尾换行补齐、
-  去重开关、父目录自动创建）、目标文件路径校验（拒绝 `..`/绝对路径/非 .md）、
-  快捷键规范化与平台化展示、快捷键冲突检测（含 Windows/macOS 专属用例）、
-  选中文本校验（空文本/换行/非英文/超长拒绝）。
+- 单元测试：单字校验（多词短语拒绝、弯撇号归一、拉丁扩展字母）、服务器地址
+  校验、旧 Obsidian 配置兼容解析、快捷键规范化与平台化展示、快捷键冲突检测
+  （含 Windows/macOS 专属用例）、本地列表/队列顺序与按序清除（含重复词）、
+  登录 200/401/403（5 台上限文案）/429、投递鉴权头与 accepted 清单、撤销、
+  网络错误时队列保留、钥匙串存取往返。
+- API 端到端（`tests/api_e2e.rs`，mock 服务端）：离线采 3 个词 → 服务端不可达
+  时补发失败队列无丢失 → 联网后按序补发（重复词发两次）；token 被撤销后
+  同步 401 且队列保留；登录换 token → 撤销往返。
 - 集成测试（`tests/integration.rs`）：在**真实 OS 剪贴板 + 真实文件系统**上运行
-  完整采集管线（备份→复制→读取→恢复→校验→写入），验证：连续采集三个单词
-  各占一行、重复去重、无新复制时报错且剪贴板不破坏、旧文件末尾无换行时
-  正确补齐。与生产路径唯一差别是注入"复制动作的等效结果"替代
-  CGEventPost/SendInput 键盘注入（macOS 键盘注入需要用户手工授予辅助功能
-  权限，无法在无人值守环境完成）。
+  完整采集管线（备份→复制→读取→恢复→校验→记入本机列表），验证：连续采集
+  三个单词各占一行、同一词采两次产生两行（不去重）、多词短语被拒且剪贴板
+  恢复、无新复制时报错且剪贴板不破坏。与生产路径唯一差别是注入"复制动作的
+  等效结果"替代 CGEventPost/SendInput 键盘注入（macOS 键盘注入需要用户手工
+  授予辅助功能权限，无法在无人值守环境完成）。
 
 ## 实机验证
 
-### Windows（Windows 10 x64 + Rust 1.100 + Tauri 2，已完成）
+### Linux VM（本机开发环境，已完成）
 
-- [x] `cargo test` 22 个测试全部通过。
-- [x] `npm run tauri build` 正常产出 NSIS / MSI / 独立 exe。
-- [x] 启动常驻、托盘、全局快捷键注册正常。
-- [x] 真实应用中选中单词按 `Ctrl+Alt+W` 采集成功，写入目标 md（每词一行）。
-- [x] 重复采集去重生效；采集后原剪贴板内容不变。
-- [x] 已修复：快捷键触发时物理修饰键未松开导致目标应用收到 `Ctrl+Alt+C`
-      而非 `Ctrl+C` 的问题（注入前等待 Ctrl/Alt 释放）。
+- [x] `cargo test` 36 个测试全部通过（`DISPLAY=:99` 下，Xvfb 手动启动；
+      注意：`xvfb-run -a` 下 arboard 连不上 X11，须手动起 `Xvfb :99`）。
+- [x] `cargo clippy --all-targets` 通过。
+- [ ] 真实 Word Island 服务端联调：服务端接口（`POST /api/auth/app-token`、
+      `POST /api/inbox/words`、`DELETE /api/auth/app-token`）尚未落地，
+      目前用本地 mock 验证；服务端就绪后须对着真服务再跑一遍端到端
+      （登录绑定 → 划词采集 → 采集箱出现该词）。
 
-### macOS（Apple Silicon / darwin 27，已完成）
+### Windows / macOS（待实机验证）
 
-```bash
-# 启动级验证：打包产物 → 启动 → 托盘/快捷键注册 → 常驻 → 退出
-zsh tools/verify_macos.sh
-```
-
-- [x] `npm run tauri build` 产出 `Word Collector.app` 与 `.dmg`，Info.plist 标识符正确。
-- [x] 启动后进程稳定常驻（托盘与全局快捷键注册成功，无错误日志），可优雅退出。
-- [x] 诊断模式在未授权辅助功能时：明确报错引导授权、**剪贴板零破坏**、不写文件。
-- [x] 集成测试在真实 OS 剪贴板/文件系统上验证了完整采集管线与剪贴板恢复。
-
-待用户首次使用时手工完成（macOS 安全设计，无法无人值守完成）：
-- [ ] 在 系统设置 > 隐私与安全性 > 辅助功能 中勾选 Word Collector；
-      授权后按 `⌃⌥W` 即可完成"选中单词 → 文件出现"的最后一环
-      （该环已被集成测试在等效路径下覆盖）。
+- [ ] `npm run tauri build` 正常产出安装包。
+- [ ] 登录绑定 → 划词采集 → Word Island 采集箱出现该词。
+- [ ] 离线采 3 个词 → 联网后自动补发，无丢失。
+- [ ] 撤销 token 后同步失败并提示重新登录。
+- [ ] 同一词采两次 → 采集箱出现两行。
 
 ## 排障
 
@@ -211,6 +230,7 @@ zsh tools/verify_macos.sh
 
 ```bash
 # 用真实配置跑一次完整采集管线并打印结果，装好后的排障入口
+# 注意：诊断模式只做采集 + 本机记录，不会自动同步
 word-collector.exe --test-capture          # Windows
 "src-tauri/target/release/bundle/macos/Word Collector.app/Contents/MacOS/word-collector" --test-capture
 ```
@@ -223,6 +243,9 @@ word-collector.exe --test-capture          # Windows
 - 报"没有检测到新的复制内容"：多为触发瞬间前台不是选词的应用
   （例如焦点在设置窗口/桌面），或目标应用自定义了复制键位。
 - macOS 报辅助功能权限错误：按界面引导去系统设置授权。
+- 报"仅支持单个英文单词"：选中了多词短语，请逐词采集。
+- 同步失败、待同步数一直不减少：检查服务器地址与网络；令牌被撤销/过期
+  时界面会提示重新登录。
 
 ## 已知边界
 
@@ -232,3 +255,6 @@ word-collector.exe --test-capture          # Windows
 - macOS 未授予辅助功能权限时不会静默失败，会明确报错并引导授权。
 - 采集依赖剪贴板中转（系统级限制），采集后会恢复原剪贴板；期间剪贴板监听类
   工具可能短暂看到复制内容。
+- 令牌有效期 90 天；到期或被撤销后同步会 401，重新登录即可。
+- Linux 上令牌存内核钥匙串（keyutils）：登出后仍在，**重启后需重新登录**；
+  macOS Keychain / Windows Credential Manager 不受此限，持久保存。

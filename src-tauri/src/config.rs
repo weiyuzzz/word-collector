@@ -1,6 +1,13 @@
 //! 配置持久化：JSON 存放在系统配置目录
 //! （macOS: ~/Library/Application Support/word-collector/config.json
 //!  Windows: %APPDATA%/word-collector/config.json）。
+//!
+//! Word Island 定制版（word-island 分支）：已砍掉 Obsidian 相关字段
+//! （vault_dir / target_file / dedup_enabled，见 [`Config`]）；旧 config.json
+//! 里残留的这些字段会被 serde 默认忽略，不会炸。
+//! 服务器地址是配置项（`serverUrl`），默认 Perez 的树莓派 Tailscale 地址；
+//! 以后公网迁移只改这个地址 + 用 token 鉴权，绝不用 Tailscale 身份。
+//! 应用令牌不存这里，只存系统钥匙串（见 [`crate::sync`]）。
 
 use std::fs;
 use std::path::PathBuf;
@@ -8,19 +15,33 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SHORTCUT: &str = "ctrl+alt+w";
-pub const DEFAULT_TARGET_FILE: &str = "word-collector.md";
+/// 默认服务器地址：Perez 的树莓派 Tailscale 地址（登录/设置界面可改）。
+pub const DEFAULT_SERVER_URL: &str = "http://100.104.168.34:3000";
+
+/// 采集模式（二选一，按设备各自选择）。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncMode {
+    /// 同步到 Word Island 采集箱（离线时先存本地待发队列，联网后补发）。
+    #[default]
+    Sync,
+    /// 仅保存在本机列表，不上传。
+    Local,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
-    /// Obsidian Vault 根目录。
-    pub vault_dir: Option<PathBuf>,
-    /// Vault 内的相对路径，如 "word-collector.md" 或 "Vocabulary/words.md"。
-    pub target_file: String,
+    /// Word Island 服务器地址（配置项，登录/设置界面可改）。
+    pub server_url: String,
+    /// 设备名（默认取 OS 名，用户可改；登录时作为 deviceName 上报）。
+    pub device_name: String,
+    /// 上次登录的用户名（仅用于展示与钥匙串账号区分，不含任何凭证）。
+    pub username: Option<String>,
+    /// 采集模式。
+    pub mode: SyncMode,
     /// 规范化后的全局快捷键，如 "ctrl+alt+w"。
     pub shortcut: String,
-    /// 重复单词检测开关。
-    pub dedup_enabled: bool,
     /// 开机自启动。
     pub autostart: bool,
     /// 系统通知开关。
@@ -30,10 +51,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            vault_dir: None,
-            target_file: DEFAULT_TARGET_FILE.to_string(),
+            server_url: DEFAULT_SERVER_URL.to_string(),
+            device_name: crate::sync::default_device_name(),
+            username: None,
+            mode: SyncMode::default(),
             shortcut: DEFAULT_SHORTCUT.to_string(),
-            dedup_enabled: true,
             autostart: false,
             notifications_enabled: true,
         }
@@ -74,36 +96,21 @@ impl Config {
         fs::write(&path, raw).map_err(|e| format!("写入配置文件失败: {e}"))
     }
 
-    /// 目标 Markdown 文件的绝对路径（Vault 目录 + 相对路径）。
-    pub fn target_abs_path(&self) -> Option<PathBuf> {
-        self.vault_dir
-            .as_ref()
-            .map(|vault| vault.join(&self.target_file))
-    }
-
     pub fn shortcut_display(&self) -> String {
         display_shortcut(&self.shortcut)
     }
 }
 
-/// 校验并规范化用户输入的目标文件路径（Vault 内相对路径）。
-pub fn sanitize_target_file(input: &str) -> Result<String, String> {
-    let normalized = input.trim().replace('\\', "/");
-    if normalized.is_empty() {
-        return Err("目标文件不能为空".into());
+/// 校验并规范化用户输入的服务器地址：须以 http:// 或 https:// 开头，末尾斜杠去掉。
+pub fn sanitize_server_url(input: &str) -> Result<String, String> {
+    let url = input.trim().trim_end_matches('/').to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("服务器地址须以 http:// 或 https:// 开头".into());
     }
-    if normalized.starts_with('/') {
-        return Err("目标文件必须是 Vault 内的相对路径".into());
+    if url.len() <= "https://".len() {
+        return Err("服务器地址不完整".into());
     }
-    for part in normalized.split('/') {
-        if part.is_empty() || part == "." || part == ".." {
-            return Err(format!("目标文件路径包含非法片段: “{part}”"));
-        }
-    }
-    if !normalized.to_lowercase().ends_with(".md") {
-        return Err("目标文件必须是 .md 文件".into());
-    }
-    Ok(normalized)
+    Ok(url)
 }
 
 /// 把 "Ctrl + Alt + W" / "cmd+space" 这类输入规范化为 "ctrl+alt+w" 形式，
@@ -169,20 +176,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sanitize_accepts_nested_md_path() {
-        assert_eq!(
-            sanitize_target_file("Vocabulary\\words.md").unwrap(),
-            "Vocabulary/words.md"
-        );
+    fn defaults_point_at_pi_server() {
+        let cfg = Config::default();
+        assert_eq!(cfg.server_url, DEFAULT_SERVER_URL);
+        assert_eq!(cfg.mode, SyncMode::Sync);
+        assert_eq!(cfg.username, None);
+        assert!(!cfg.device_name.is_empty());
     }
 
     #[test]
-    fn sanitize_rejects_traversal_and_absolute() {
-        assert!(sanitize_target_file("../evil.md").is_err());
-        assert!(sanitize_target_file("a/../../b.md").is_err());
-        assert!(sanitize_target_file("/etc/passwd.md").is_err());
-        assert!(sanitize_target_file("notes.txt").is_err());
-        assert!(sanitize_target_file("").is_err());
+    fn old_obsidian_config_still_parses() {
+        // 从 Obsidian 原版升级上来的旧 config.json：多余字段被忽略，
+        // 缺失的新字段取默认值，不会炸。
+        let raw = r#"{
+            "vaultDir": "/Users/x/Obsidian",
+            "targetFile": "word-collector.md",
+            "shortcut": "ctrl+alt+w",
+            "dedupEnabled": true,
+            "autostart": false,
+            "notificationsEnabled": true
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert_eq!(cfg.server_url, DEFAULT_SERVER_URL);
+        assert_eq!(cfg.mode, SyncMode::Sync);
+        assert_eq!(cfg.shortcut, "ctrl+alt+w");
+    }
+
+    #[test]
+    fn sanitize_server_url_trims_and_validates() {
+        assert_eq!(
+            sanitize_server_url("http://100.104.168.34:3000/").unwrap(),
+            "http://100.104.168.34:3000"
+        );
+        assert_eq!(
+            sanitize_server_url("  https://example.com  ").unwrap(),
+            "https://example.com"
+        );
+        assert!(sanitize_server_url("100.104.168.34:3000").is_err());
+        assert!(sanitize_server_url("https://").is_err());
+        assert!(sanitize_server_url("").is_err());
     }
 
     #[test]

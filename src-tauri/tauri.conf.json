@@ -11,11 +11,11 @@
     "windows": [
       {
         "label": "settings",
-        "title": "Word Collector 设置",
-        "width": 480,
-        "height": 640,
-        "minWidth": 420,
-        "minHeight": 560,
+        "title": "Word Collector — Word Island 采集",
+        "width": 880,
+        "height": 720,
+        "minWidth": 760,
+        "minHeight": 600,
         "resizable": true,
         "visible": true,
         "center": true

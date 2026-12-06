@@ -1,12 +1,13 @@
-// Word Collector — 主入口。
+// Word Collector — 主入口（Word Island 定制版）。
 // 核心业务全部在本进程 Rust 侧完成：全局快捷键注册、键盘模拟复制、
-// 剪贴板备份/恢复、Markdown 追加写入、系统托盘、通知、配置持久化。
+// 剪贴板备份/恢复、登录/绑定、同步到 Word Island 采集箱、离线待发队列、
+// 系统托盘、通知、配置持久化。
 // 前端 UI 仅承载设置项展示与修改。
 // 业务模块集中在 lib.rs（供二进制与集成测试共用）。
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use word_collector::{autostart, collector, commands, config, state, tray};
+use word_collector::{autostart, collector, commands, config, state, store, tray};
 
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{Builder as GlobalShortcutBuilder, ShortcutState};
@@ -14,18 +15,20 @@ use tauri_plugin_global_shortcut::{Builder as GlobalShortcutBuilder, ShortcutSta
 fn main() {
     // 诊断模式：word-collector --test-capture
     // 不启动 UI/托盘，直接用真实配置执行一次完整采集管线并打印结果，
-    // 便于排查（Vault 未配置 / 缺辅助功能权限 / 文件写入失败等）。
+    // 便于排查（缺辅助功能权限 / 校验失败等）。
+    // 注意：诊断模式只做采集 + 本地记录，不会自动同步（避免无人值守发词）。
     if std::env::args().any(|arg| arg == "--test-capture") {
-        let cfg = config::Config::load();
-        match collector::capture(&cfg) {
+        match collector::capture() {
             Ok(outcome) => {
-                if outcome.appended {
-                    println!("OK 已采集: {}", outcome.word);
-                } else {
-                    println!("OK 单词已存在: {}", outcome.word);
-                }
-                if let Some(path) = cfg.target_abs_path() {
-                    println!("   目标文件: {}", path.display());
+                println!("OK 已采集: {}", outcome.word);
+                let dir = store::data_dir();
+                match store::record_word(
+                    &store::words_path(&dir),
+                    &outcome.word,
+                    store::WordStatus::Local,
+                ) {
+                    Ok(_) => println!("   已记入本机列表（诊断模式不上传）"),
+                    Err(err) => eprintln!("   记录本机列表失败: {err}"),
                 }
             }
             Err(err) => {
@@ -58,7 +61,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::update_settings,
-            commands::choose_vault,
+            commands::get_auth_status,
+            commands::login,
+            commands::logout,
+            commands::set_mode,
+            commands::get_words,
+            commands::flush_outbox,
             commands::set_shortcut,
             commands::check_shortcut_conflict,
             commands::capture_now,
@@ -85,6 +93,26 @@ fn main() {
                 if let Err(err) = autostart::set_autostart(true) {
                     eprintln!("[word-collector] 开机启动登记失败: {err}");
                 }
+            }
+            // 启动后在后台补发一次离线攒下的待同步单词（联网后自动补发）。
+            {
+                let handle = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let state = handle.state::<state::AppState>();
+                    match commands::flush_outbox(handle.clone(), state) {
+                        Ok(report) if report.sent > 0 => {
+                            eprintln!(
+                                "[word-collector] 启动补发：已同步 {} 个单词",
+                                report.sent
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            eprintln!("[word-collector] 启动补发失败（下次再试）: {err}");
+                        }
+                    }
+                });
             }
             Ok(())
         })

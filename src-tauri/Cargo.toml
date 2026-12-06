@@ -1,7 +1,7 @@
 [package]
 name = "word-collector"
 version = "0.1.0"
-description = "选中英文单词，全局快捷键一键追加到 Obsidian Markdown 词库"
+description = "Word Island 官方采集应用：选中英文单词，全局快捷键一键同步到 Word Island 采集箱"
 edition = "2021"
 rust-version = "1.77"
 
@@ -17,14 +17,24 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 arboard = "3"
 dirs = "5"
-
+# Word Island 同步：HTTP 客户端（blocking，rustls，不依赖系统 OpenSSL）
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+# 应用令牌只存系统钥匙串。注意：keyring 3 没有默认开启任何平台后端，
+# 必须按目标平台显式开 feature，否则会回退到内存 mock，token 存了也读不到。
+# - macOS Keychain / Windows Credential Manager：系统级持久化；
+# - Linux 用内核钥匙串（keyutils，无需 D-Bus）：登出后仍在，重启后需重新登录。
 [target.'cfg(target_os = "macos")'.dependencies]
 # macOS 平台能力（CGEvent 键盘模拟 / AXIsProcessTrusted / 托盘策略切换）全部通过
 # 手写 FFI 链接系统框架完成，不引入额外 crate。
+keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winapi = { version = "0.3", features = ["winuser", "windef", "minwindef", "basetsd"] }
 winreg = "0.52"
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["linux-native"] }
 
 [profile.release]
 codegen-units = 1

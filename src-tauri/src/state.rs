@@ -15,6 +15,12 @@ pub struct AppState {
     last_error: Mutex<Option<String>>,
     /// 采集互斥锁：防止连续触发快捷键时两个采集管线并发争抢剪贴板。
     capture_lock: Mutex<()>,
+    /// 本地数据（words.json / outbox.json）读写互斥锁。
+    store_lock: Mutex<()>,
+    /// 最近一次同步是否 401：token 被撤销/过期，需提示重新登录。
+    needs_relogin: AtomicBool,
+    /// 最近一次与服务器成功联系过（登录或同步 2xx）：决定界面“已连接/未连接”。
+    last_contact_ok: AtomicBool,
 }
 
 impl AppState {
@@ -25,6 +31,9 @@ impl AppState {
             collected: AtomicUsize::new(0),
             last_error: Mutex::new(None),
             capture_lock: Mutex::new(()),
+            store_lock: Mutex::new(()),
+            needs_relogin: AtomicBool::new(false),
+            last_contact_ok: AtomicBool::new(false),
         }
     }
 
@@ -35,12 +44,19 @@ impl AppState {
         })
     }
 
+    /// 获取本地数据读写锁的守卫。
+    pub fn acquire_store_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.store_lock.lock().unwrap_or_else(|poisoned| {
+            poisoned.into_inner()
+        })
+    }
+
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::SeqCst)
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::SeqCst);
+        self.paused.store(paused, Ordering::SeqCst)
     }
 
     pub fn record_collected(&self) -> usize {
@@ -57,5 +73,21 @@ impl AppState {
 
     pub fn last_error(&self) -> Option<String> {
         self.last_error.lock().unwrap().clone()
+    }
+
+    pub fn needs_relogin(&self) -> bool {
+        self.needs_relogin.load(Ordering::SeqCst)
+    }
+
+    pub fn set_needs_relogin(&self, value: bool) {
+        self.needs_relogin.store(value, Ordering::SeqCst);
+    }
+
+    pub fn last_contact_ok(&self) -> bool {
+        self.last_contact_ok.load(Ordering::SeqCst)
+    }
+
+    pub fn set_last_contact_ok(&self, value: bool) {
+        self.last_contact_ok.store(value, Ordering::SeqCst);
     }
 }

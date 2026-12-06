@@ -3,18 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Word Collector 设置</title>
+    <title>Word Collector — Word Island 采集</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <main class="app">
-      <header class="status-bar">
-        <span class="status-dot" id="status-dot"></span>
-        <div class="status-info">
-          <div id="status-text" class="status-text">运行中</div>
-          <div id="shortcut-text" class="status-sub">快捷键加载中…</div>
+      <!-- 账号区：头像/名字 + 已绑定 + 已连接；无服务器地址行、无三格状态条 -->
+      <header class="account card">
+        <div class="avatar" id="avatar">W</div>
+        <div class="account-info">
+          <div class="account-name" id="account-name">未登录</div>
+          <div class="account-sub" id="account-sub">登录 Word Island 账号后开始采集</div>
         </div>
-        <button id="btn-pause" class="btn ghost">暂停</button>
+        <div class="pills">
+          <span class="pill bound hidden" id="pill-bound">已绑定</span>
+          <span class="pill conn" id="pill-conn">未连接</span>
+        </div>
+        <button id="btn-logout" class="btn ghost small hidden">退出登录</button>
       </header>
 
       <div id="ax-banner" class="banner hidden">
@@ -22,26 +27,82 @@
         <button id="btn-open-ax" class="btn link">打开系统设置</button>
       </div>
 
-      <section class="card">
-        <h2>Obsidian</h2>
+      <!-- 登录卡片：未登录时显示 -->
+      <section class="card hidden" id="login-card">
+        <h2>登录 Word Island</h2>
         <div class="row">
-          <span class="label">Vault 目录</span>
+          <label class="label" for="login-server">服务器地址</label>
           <div class="value">
-            <code id="vault-path" class="mono">未设置</code>
-            <button id="btn-choose-vault" class="btn small">选择…</button>
+            <input id="login-server" type="text" spellcheck="false" placeholder="http://100.104.168.34:3000" />
           </div>
         </div>
         <div class="row">
-          <label class="label" for="target-file">目标文件</label>
+          <label class="label" for="login-user">用户名</label>
           <div class="value">
-            <input id="target-file" type="text" spellcheck="false" placeholder="word-collector.md" />
-            <span class="hint">Vault 内相对路径，例如 Vocabulary/words.md</span>
+            <input id="login-user" type="text" autocomplete="username" spellcheck="false" />
+          </div>
+        </div>
+        <div class="row">
+          <label class="label" for="login-pass">密码</label>
+          <div class="value">
+            <input id="login-pass" type="password" autocomplete="current-password" />
+            <span class="hint">密码只用于本次登录换取令牌，不存储。</span>
+          </div>
+        </div>
+        <div class="row">
+          <label class="label" for="login-device">设备名</label>
+          <div class="value">
+            <input id="login-device" type="text" spellcheck="false" />
+            <span class="hint">每账号最多绑定 5 台设备。</span>
+          </div>
+        </div>
+        <div class="row">
+          <span class="label"></span>
+          <div class="value">
+            <div class="btn-line">
+              <button id="btn-login" class="btn">登录并绑定</button>
+              <span class="hint err hidden" id="login-error"></span>
+            </div>
           </div>
         </div>
       </section>
 
+      <!-- 模式切换 -->
       <section class="card">
-        <h2>采集</h2>
+        <h2>采集模式</h2>
+        <div class="mode-grid">
+          <button class="mode-card" id="mode-sync" type="button">
+            <span class="mode-title">同步到采集箱</span>
+            <span class="mode-desc">采集的词发到 Word Island 采集箱，联网后自动补发。</span>
+          </button>
+          <button class="mode-card" id="mode-local" type="button">
+            <span class="mode-title">仅保存在本机</span>
+            <span class="mode-desc">只存本机列表，不上传，自己复制使用。</span>
+          </button>
+        </div>
+        <div class="hint" id="mode-hint"></div>
+      </section>
+
+      <!-- 单词列表：一行一个纯单词，可复制 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>单词列表</h2>
+          <div class="btn-line">
+            <button id="btn-copy-all" class="btn small ghost">复制全部</button>
+            <button id="btn-flush" class="btn small">立即同步</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="label">待同步</span>
+          <span class="value"><span id="pending-count">0 个</span></span>
+        </div>
+        <ul id="word-list" class="word-list"></ul>
+        <div class="hint empty-hint" id="word-empty">还没有采集的单词。在任意应用选中单词，按快捷键采集。</div>
+      </section>
+
+      <!-- 采集设置 -->
+      <section class="card">
+        <h2>采集设置</h2>
         <div class="row">
           <span class="label">全局快捷键</span>
           <div class="value">
@@ -54,39 +115,52 @@
         </div>
         <div class="row">
           <label class="label checkbox">
-            <input type="checkbox" id="opt-dedup" />
-            重复单词不再追加
-          </label>
-        </div>
-        <div class="row">
-          <label class="label checkbox">
             <input type="checkbox" id="opt-notify" />
             采集结果系统通知
           </label>
         </div>
+        <div class="row">
+          <button id="btn-capture-now" class="btn">立即采集当前选中文本</button>
+        </div>
       </section>
 
+      <!-- 通用设置 -->
       <section class="card">
-        <h2>常规</h2>
+        <h2>通用设置</h2>
         <div class="row">
           <label class="label checkbox">
             <input type="checkbox" id="opt-autostart" />
             开机自动启动（后台运行）
           </label>
         </div>
+        <div class="row">
+          <label class="label" for="setting-server">服务器地址</label>
+          <div class="value">
+            <input id="setting-server" type="text" spellcheck="false" />
+            <span class="hint">Word Island 服务器地址，公网迁移时改这里即可。</span>
+          </div>
+        </div>
+        <div class="row">
+          <label class="label" for="setting-device">设备名</label>
+          <div class="value">
+            <input id="setting-device" type="text" spellcheck="false" />
+          </div>
+        </div>
       </section>
 
-      <section class="card">
-        <h2>测试</h2>
-        <div class="row">
-          <span class="label">本次已采集</span>
-          <span class="value" id="collected-count">0 个</span>
-        </div>
-        <div class="row">
-          <button id="btn-capture-now" class="btn">立即采集当前选中文本</button>
-        </div>
-        <ul id="capture-log" class="log"></ul>
-      </section>
+      <!-- 底部状态栏：只显示 连接/未连接 -->
+      <footer class="status-bar">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text" class="status-text">未连接</span>
+        <span class="status-sep">·</span>
+        <span id="status-pending" class="status-sub">待同步 0 个</span>
+        <span class="status-sep">·</span>
+        <span id="status-collected" class="status-sub">本次已采集 0 个</span>
+        <span class="spacer"></span>
+        <button id="btn-pause" class="btn ghost small">暂停</button>
+      </footer>
+
+      <ul id="capture-log" class="log"></ul>
     </main>
     <script src="main.js"></script>
   </body>
