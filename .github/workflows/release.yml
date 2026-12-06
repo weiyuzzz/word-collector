@@ -68,7 +68,7 @@ jobs:
             - Windows：下载 NSIS .exe 安装包
           files: |
             artifacts/collect-macos/*.dmg
-            artifacts/collect-windows/*.exe
-            artifacts/collect-windows/*.msi
+            artifacts/collect-windows/**/*.exe
+            artifacts/collect-windows/**/*.msi
           prerelease: false
 ---
