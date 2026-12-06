@@ -1,0 +1,74 @@
+---
+name: Release Collect (Word Island)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, e.g. wi-v0.1.0'
+        required: true
+        default: 'wi-v0.1.0'
+  push:
+    tags:
+      - 'wi-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      - run: npm run build
+      - name: Upload macOS dmg
+        if: matrix.platform == 'macos-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: collect-macos
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+      - name: Upload Windows installers
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: collect-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Word Collector for Word Island ${{ inputs.tag || github.ref_name }}
+          body: |
+            Word Island 定制版采集应用（word-island 分支构建）。
+
+            - 选中英文单词，全局快捷键一键同步到 Word Island 采集箱
+            - 登录即绑定账号，令牌存系统钥匙串；支持离线队列
+            - macOS：下载 .dmg 安装（未签名，首次打开若提示“无法验证”请在系统设置 > 隐私与安全性点“仍要打开”）
+            - Windows：下载 NSIS .exe 安装包
+          files: |
+            artifacts/collect-macos/*.dmg
+            artifacts/collect-windows/*.exe
+            artifacts/collect-windows/*.msi
+          prerelease: false
+---
