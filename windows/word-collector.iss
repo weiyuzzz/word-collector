@@ -4,7 +4,7 @@
 ; 生成安装包：iscc windows\word-collector.iss
 
 #define MyAppName "Word Collector"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "Word Collector"
 #define MyAppExeName "word-collector.exe"
 

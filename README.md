@@ -84,8 +84,8 @@ npm run tauri build
 产物位置：
 
 - **Windows**：
-  - NSIS 安装包：`src-tauri/target/release/bundle/nsis/Word Collector_0.1.0_x64-setup.exe`
-  - MSI 安装包：`src-tauri/target/release/bundle/msi/Word Collector_0.1.0_x64_en-US.msi`
+  - NSIS 安装包：`src-tauri/target/release/bundle/nsis/Word Collector_0.1.1_x64-setup.exe`
+  - MSI 安装包：`src-tauri/target/release/bundle/msi/Word Collector_0.1.1_x64_en-US.msi`
   - 独立可执行文件：`src-tauri/target/release/word-collector.exe`（单文件即可运行）
 - **macOS**：
   - App：`src-tauri/target/release/bundle/macos/Word Collector.app`

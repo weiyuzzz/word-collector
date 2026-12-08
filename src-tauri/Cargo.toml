@@ -1,6 +1,6 @@
 [package]
 name = "word-collector"
-version = "0.1.0"
+version = "0.1.1"
 description = "Word Island 官方采集应用：选中英文单词，全局快捷键一键同步到 Word Island 采集箱"
 edition = "2021"
 rust-version = "1.77"
