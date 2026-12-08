@@ -1,6 +1,6 @@
 {
   "name": "word-collector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Word Island 官方采集应用：选中英文单词，按全局快捷键同步到 Word Island 采集箱（Tauri 2 + Rust）",
   "scripts": {
